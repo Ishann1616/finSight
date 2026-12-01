@@ -1,6 +1,8 @@
 def calculate_emi(principal: float, annual_rate: float, months: int) -> dict:
-    r = (annual_rate / 100) / 12
-    emi = principal * r * (1 + r)**months / ((1 + r)**months - 1)
+    if months <= 0:
+        raise ValueError("Loan tenure must be greater than zero")
+    r = annual_rate / 1200
+    emi = principal / months if r == 0 else principal * r / (1 - (1 + r) ** -months)
     total_payment = emi * months
     total_interest = total_payment - principal
     return {

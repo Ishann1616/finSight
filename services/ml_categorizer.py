@@ -1,6 +1,4 @@
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.naive_bayes import MultinomialNB
-from sklearn.pipeline import Pipeline
+from functools import lru_cache
 from services.categorizer import categorize, CATEGORIES
 from database import SessionLocal
 from models.transaction import Transaction
@@ -15,7 +13,12 @@ def build_training_data():
     
     return merchants ,labels
 
+@lru_cache(maxsize=1)
 def train_model():
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.naive_bayes import MultinomialNB
+    from sklearn.pipeline import Pipeline
+
     merchants , label = build_training_data()
     model= Pipeline([
         ('tfidf', TfidfVectorizer(analyzer='char_wb', ngram_range=(2, 4))),
@@ -24,12 +27,11 @@ def train_model():
     model.fit(merchants,label)
     return model
 
-ml_model = train_model()
-
 def ml_categorize(merchant: str) -> str:
     keyword_result = categorize(merchant)
     if keyword_result != "Uncategorized":
         return keyword_result
+    ml_model = train_model()
     probs = ml_model.predict_proba([merchant.lower()])[0]
     if probs.max() < 0.5:
         return "Other"

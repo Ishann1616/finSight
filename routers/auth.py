@@ -14,6 +14,7 @@ from typing import Optional
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
 router = APIRouter()
+DEMO_EMAIL = "demo@finsight.app"
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 class UserLogin(BaseModel):
@@ -102,11 +103,11 @@ def get_me(current_user: User = Depends(get_current_user)):
 # Demo
 @router.post("/demo-login")
 def demo_login(db: Session = Depends(get_db)):
-    demo_user= db.query(User).filter(User.email == "demo@finsight.app").first()
+    demo_user= db.query(User).filter(User.email == DEMO_EMAIL).first()
     if not demo_user:
         demo_user = User(
             name="Demo User",
-            email="demo@finsight.app",
+            email=DEMO_EMAIL,
             password=pwd_context.hash("not-a-real-password-demo-only"),
             bank_name="Demo Bank",
             current_balance=125000.0

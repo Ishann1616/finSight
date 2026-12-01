@@ -5,6 +5,7 @@ load_dotenv()
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, AIMessage
 from langgraph.prebuilt import create_react_agent
+from langgraph.prebuilt.chat_agent_executor import AgentState
 from agent.tools import (
     get_spending_summary,
     get_recent_transactions,
@@ -19,7 +20,11 @@ from agent.tools import (
     get_loan_advice,
     get_bank_recommendations
 )
-from agent.memory import load_history, save_message
+from agent.memory import load_history, save_exchange
+
+
+class FinSightAgentState(AgentState):
+    user_id: int
 
 def get_agent_executor(user_id:int) :
     llm= ChatOpenAI(
@@ -44,13 +49,13 @@ def get_agent_executor(user_id:int) :
         get_bank_recommendations
     ]
     
-    agent = create_react_agent(llm,tools=tools)
+    agent = create_react_agent(llm, tools=tools, state_schema=FinSightAgentState)
     return agent
 
-def run_agent(user_id: int, message: str) -> str:
+def run_agent(user_id: int, message: str, *, persist_history: bool = True) -> str:
     agent = get_agent_executor(user_id)
 
-    history=load_history(user_id)
+    history = load_history(user_id) if persist_history else []
 
     messages =[]
     for m in history:
@@ -59,12 +64,12 @@ def run_agent(user_id: int, message: str) -> str:
         else:
             messages.append(AIMessage(content=m["content"]))
 
-    messages.append(HumanMessage(content=f"[user_id: {user_id}] {message}"))
+    messages.append(HumanMessage(content=message))
 
-    response = agent.invoke({"messages":messages})
-    answer = response["messages"][-1].content
+    response = agent.invoke({"messages": messages, "user_id": user_id})
+    answer = response["messages"][-1].text
 
-    save_message(user_id,"human",message)
-    save_message(user_id,"assistant",answer)
+    if persist_history:
+        save_exchange(user_id, message, answer)
 
     return answer

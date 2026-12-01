@@ -1,19 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import extract
 from database import get_db
 from models.budget import Budget
-from models.transaction import Transaction
 from models.user import User
-from datetime import datetime, date
-from pydantic import BaseModel
+from datetime import date
+from pydantic import BaseModel, Field
 from routers.auth import get_current_user
+from routers.transactions import get_summary
 
 router = APIRouter()
 
 class BudgetCreate(BaseModel):
     category: str
-    limit: float
+    limit: float = Field(gt=0)
 
 @router.post("/")
 def set_budget(budget: BudgetCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -31,15 +30,12 @@ def set_budget(budget: BudgetCreate, db: Session = Depends(get_db), current_user
 @router.get("/alerts")
 def get_alerts(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     budgets = db.query(Budget).filter(Budget.user_id == current_user.id).all()
-    now = datetime.now()
-    month_str=now.strftime("%b,%Y")
+    summary = get_summary(db=db, current_user=current_user)
     alerts = []
     for b in budgets:
-        transactions = db.query(Transaction).filter(
-            Transaction.user_id == current_user.id,
-            Transaction.category == b.category,
-        ).all()
-        spent = sum(t.amount for t in transactions if month_str in t.date)
+        if b.limit <= 0:
+            continue
+        spent = summary.get(b.category, 0)
         percent = round((spent / b.limit) * 100, 1)
         if percent >= 100:
             alerts.append({"category": b.category, "status": "EXCEEDED", "percent": percent})

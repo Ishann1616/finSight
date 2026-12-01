@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import datetime
+from datetime import date
 from database import SessionLocal
 from models.transaction import Transaction
 
@@ -21,12 +21,11 @@ def _monthly_totals(user_id: int) -> dict:
 
     totals = defaultdict(float)
     for t in rows:
-        d = datetime.strptime(t.date, "%d%b,%Y")
-        totals[(d.year, d.month)] += t.amount
+        totals[(t.date.year, t.date.month)] += t.amount
 
-    now = datetime.now()
-    totals.pop((now.year, now.month), None)  # skip the in-progress month
-    return dict(sorted(totals.items()))
+    today = date.today()
+    current_month = (today.year, today.month)
+    return {month: totals[month] for month in sorted(totals) if month < current_month}
 
 def _weighted_avg(values: list) -> float:
     recent = values[-3:]
@@ -45,5 +44,5 @@ def get_forecast_accuracy(user_id: int):
         return {"actual": 0, "predicted": 0, "accuracy_percent": None, "currency": "INR"}
     actual = round(values[-1], 2)
     predicted = round(_weighted_avg(values[:-1]), 2)
-    accuracy = round((1 - abs(actual - predicted) / actual) * 100, 2) if actual else None
+    accuracy = round(max(0, (1 - abs(actual - predicted) / actual) * 100), 2) if actual else None
     return {"actual": actual, "predicted": predicted, "accuracy_percent": accuracy, "currency": "INR"}

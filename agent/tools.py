@@ -1,4 +1,6 @@
+from typing import Annotated
 from langchain.tools import tool
+from langgraph.prebuilt import InjectedState
 from sqlalchemy import func
 from database import SessionLocal
 from models.transaction import Transaction
@@ -10,14 +12,13 @@ from services.sip_calculator import calculate_sip
 from models.sip_plan import SIPPlan
 from models.loan import Loan
 from services.emi_calculator import calculate_emi
-from datetime import datetime
 
 
 def get_db():
     return SessionLocal()
 
 @tool
-def get_spending_summary(user_id: int)-> str:
+def get_spending_summary(user_id: Annotated[int, InjectedState("user_id")])-> str:
     """Get total spending grouped by category for a user.
     Use this when the iser asks where their money goes,
     spending habits , or category breakdown."""
@@ -41,27 +42,25 @@ def get_spending_summary(user_id: int)-> str:
         db.close()
 
 
-def _parse_date(date_str: str):
-    try:
-        return datetime.strptime(date_str, "%d%b,%Y")
-    except ValueError:
-        return datetime.min
-
-
 @tool
-def get_recent_transactions(user_id: int) -> str:
+def get_recent_transactions(user_id: Annotated[int, InjectedState("user_id")]) -> str:
     """Get the 10 most recent transactions for a user.
     Use this when the user asks about recent spending,
     last purchase, or what they bought recently."""
     db = get_db()
     try:
-        txns = db.query(Transaction).filter(Transaction.user_id == user_id).all()
+        txns = (
+            db.query(Transaction)
+            .filter(Transaction.user_id == user_id)
+            .order_by(Transaction.date.desc(), Transaction.id.desc())
+            .limit(10)
+            .all()
+        )
         if not txns:
             return "No transactions found"
-        txns.sort(key=lambda t: _parse_date(t.date), reverse=True)
         result = "\n".join([
             f"{t.date} | {t.merchant} | ₹{t.amount} | {t.category}"
-            for t in txns[:10]
+            for t in txns
         ])
         return f"Recent transactions:\n{result}"
     finally:
@@ -69,7 +68,7 @@ def get_recent_transactions(user_id: int) -> str:
 
 
 @tool
-def get_monthly_total(user_id: int) -> str:
+def get_monthly_total(user_id: Annotated[int, InjectedState("user_id")]) -> str:
     """Get the total amount spent in a month by a user.
     Use this when the user asks how much they spent this month or wants their monthly total."""
     db = get_db()
@@ -77,15 +76,18 @@ def get_monthly_total(user_id: int) -> str:
         txns = db.query(Transaction).filter(Transaction.user_id == user_id).all()
         if not txns:
             return "No transactions found."
-        dated = [(_parse_date(t.date), t) for t in txns]
-        latest = max(d for d, _ in dated)
-        total = sum(t.amount for d, t in dated if (d.year, d.month) == (latest.year, latest.month))
+        latest = max(t.date for t in txns)
+        total = sum(
+            t.amount for t in txns
+            if (t.date.year, t.date.month) == (latest.year, latest.month)
+            and t.category != "Pass-Through"
+        )
         return f"Total spent in {latest.strftime('%b %Y')} (the most recent month with data): ₹{total:.2f}"
     finally:
         db.close()
 
 @tool
-def semantic_search_transactions(query: str,user_id: int) ->str:
+def semantic_search_transactions(query: str,user_id: Annotated[int, InjectedState("user_id")]) ->str:
     """Search transactions by meaning and context.
     Use this when the user asks conceptual questions like
     'when was I careless with money', 'find my impulsive spending',
@@ -94,7 +96,7 @@ def semantic_search_transactions(query: str,user_id: int) ->str:
     return search_transactions(query=query,user_id=user_id)
 
 @tool
-def check_affordability(amount: float, user_id: int)-> dict:
+def check_affordability(amount: float, user_id: Annotated[int, InjectedState("user_id")])-> dict:
     """Use this when the user asks if they can afford to buy something at a given price.
     Checks their current balance against this month's forecasted spending plus a safety buffer.
     Returns whether they can afford it, with reasoning."""
@@ -114,7 +116,7 @@ def check_affordability(amount: float, user_id: int)-> dict:
         db.close() 
     
 @tool
-def get_sip_summary(user_id: int) -> str:
+def get_sip_summary(user_id: Annotated[int, InjectedState("user_id")]) -> str:
     """Return a summary of the user's active SIP plans and total monthly commitment"""
     db = get_db()
     try:
@@ -152,7 +154,7 @@ def get_fund_recommendations(risk_profile:str)-> str:
         
 
 @tool
-def get_emi_summary(user_id: int) -> str:
+def get_emi_summary(user_id: Annotated[int, InjectedState("user_id")]) -> str:
     """Return a summary of the user's active loans and monthly EMI commitment.
     Use when user asks about their loans, EMIs, or monthly loan payments."""
     db = get_db()
@@ -163,6 +165,9 @@ def get_emi_summary(user_id: int) -> str:
         details=[]
         total_emi=0 
         for loan in loans:
+           if loan.tenure_months <= 0:
+               details.append(f"{loan.loan_type} | Invalid loan tenure")
+               continue
            emi= calculate_emi(loan.principal,loan.annual_rate,loan.tenure_months)
            total_emi +=emi["monthly_emi"]
            details.append(f"{loan.loan_type} | ₹{loan.principal} | EMI: ₹{emi['monthly_emi']}/month")
@@ -200,7 +205,7 @@ def get_bank_recommendations(loan_type: str, bank_name: str= None) ->str:
         all_bank = db.query(Bank).filter(Bank.loan_type == loan_type.lower())
         if bank_name:
             user_bank= db.query(Bank).filter(
-                Bank>loan_type == loan_type.lower(),
+                Bank.loan_type == loan_type.lower(),
                 Bank.bank_name.ilike(f"%{bank_name}%")
             ).first()
         banks= all_bank.order_by(Bank.interest_rate).all()

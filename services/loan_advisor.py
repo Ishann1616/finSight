@@ -9,7 +9,9 @@ def loan_advisor(loan_type:str, amount:float, tenure_months:int)->dict:
     if not rate :
         return{"error": "Invalid loan type. Choose home, car, or personal."}
 
-    emi= calculate_emi(amount, rate, tenure_months)
+    if tenure_months <= 0:
+        return {"error": "Loan tenure must be greater than zero."}
+    emi = calculate_emi(amount, rate, tenure_months)
 
     if rate < 8.5:
         verdict = "Great rate"

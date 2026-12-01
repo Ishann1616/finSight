@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy.orm import Session
 from database import get_db
 from models.transaction import Transaction
@@ -9,13 +10,13 @@ from routers.auth import get_current_user
 import shutil
 import os
 import tempfile
-from datetime import datetime
+from datetime import date, datetime
 
 router = APIRouter()
 
 
-def _key(date, merchant, amount):
-    return (date, merchant, round(float(amount), 2))
+def _key(transaction_date, merchant, amount):
+    return (transaction_date, merchant, round(float(amount), 2))
 
 
 @router.post("/upload")
@@ -46,7 +47,11 @@ def upload_statement(file: UploadFile = File(...), db: Session = Depends(get_db)
     for t in transactions:
         if t["direction"] == "credit":
             continue
-        if _key(t["date"], t["merchant"], t["amount"]) in existing:
+        try:
+            transaction_date = datetime.strptime(t["date"], "%d%b,%Y").date()
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Statement contains an invalid transaction date")
+        if _key(transaction_date, t["merchant"], t["amount"]) in existing:
             skipped += 1
             continue
         category = ml_categorize(t["merchant"])
@@ -55,7 +60,7 @@ def upload_statement(file: UploadFile = File(...), db: Session = Depends(get_db)
             merchant=t["merchant"],
             amount=t["amount"],
             category=category,
-            date=t["date"],
+            date=transaction_date,
             payment_method=t["payment_method"]
         ))
         saved += 1
@@ -67,11 +72,7 @@ def upload_statement(file: UploadFile = File(...), db: Session = Depends(get_db)
 @router.get("/")
 def get_transactions(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     transactions = db.query(Transaction).filter(Transaction.user_id == current_user.id).all()
-    return transactions
-
-
-def _parse(d: str):
-    return datetime.strptime(d, "%d%b,%Y")
+    return jsonable_encoder(transactions, custom_encoder={date: lambda value: value.strftime("%d%b,%Y")})
 
 
 @router.get("/summary")
@@ -79,11 +80,10 @@ def get_summary(db: Session = Depends(get_db), current_user: User = Depends(get_
     transactions = db.query(Transaction).filter(Transaction.user_id == current_user.id).all()
     if not transactions:
         return {}
-    dated = [(_parse(t.date), t) for t in transactions]
-    latest = max(d for d, _ in dated)
+    latest = max(t.date for t in transactions)
     summary = {}
-    for d, t in dated:
-        if (d.year, d.month) == (latest.year, latest.month):
+    for t in transactions:
+        if (t.date.year, t.date.month) == (latest.year, latest.month) and t.category != "Pass-Through":
             summary[t.category] = summary.get(t.category, 0) + t.amount
     return summary
 
@@ -93,7 +93,7 @@ def latest_month(db: Session = Depends(get_db), current_user: User = Depends(get
     rows = db.query(Transaction.date).filter(Transaction.user_id == current_user.id).all()
     if not rows:
         return {"label": None}
-    latest = max(_parse(r[0]) for r in rows)
+    latest = max(r[0] for r in rows)
     return {"label": latest.strftime("%b %Y")}
 
 

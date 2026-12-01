@@ -4,7 +4,7 @@ from database import get_db
 from models.loan import Loan
 from models.user import User
 from routers.auth import get_current_user
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from services.emi_calculator import calculate_emi
 
 router = APIRouter(prefix="/loans", tags=["Loans"])
@@ -12,8 +12,8 @@ router = APIRouter(prefix="/loans", tags=["Loans"])
 class LoanCreate(BaseModel):
     loan_type: str
     principal: float
-    annual_rate: float
-    tenure_months: int
+    annual_rate: float = Field(ge=0)
+    tenure_months: int = Field(gt=0)
     status: str = "active"
 
 def serialize_loan(loan: Loan, emi_details=None):
@@ -50,7 +50,7 @@ def get_loans(db: Session = Depends(get_db), current_user: User = Depends(get_cu
     loans = db.query(Loan).filter(Loan.user_id == current_user.id).all()
     result = []
     for loan in loans:
-        emi = calculate_emi(loan.principal, loan.annual_rate, loan.tenure_months)
+        emi = calculate_emi(loan.principal, loan.annual_rate, loan.tenure_months) if loan.tenure_months > 0 else None
         result.append(serialize_loan(loan, emi))
     return result
 
